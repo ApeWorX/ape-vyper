@@ -821,6 +821,15 @@ Traceback (most recent call last)
     assert str(actual) == expected
 
 
+def test_dev_message_with_constructor(geth_provider, account, project):
+    path = project.contracts_folder / "subdir" / "dev_message_with_constructor.vy"
+    container = project.load_contracts(path, use_cache=False)[path.stem]
+    contract = container.deploy(sender=account)
+
+    with ape.reverts(dev_message="dev: this is a dev message"):
+        contract.lfg(False, sender=account)
+
+
 def test_trace_source_default_method(geth_provider, account, project):
     """
     This test proves you get a working source-traceback from __default__ calls.

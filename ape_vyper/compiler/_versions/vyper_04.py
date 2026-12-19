@@ -200,7 +200,6 @@ class Vyper04Compiler(BaseVyperCompiler):
                 content = Content(root=src_dict[source_id].read_text(encoding="utf-8"))
 
                 if "ast" in output_items:
-                    # De-compress source map to get PC POS map.
                     ast_dict = json.loads(output_items["ast"])["ast"]
                     ast = self._parse_ast(ast_dict, content)
                 else:
@@ -208,9 +207,10 @@ class Vyper04Compiler(BaseVyperCompiler):
 
                 bytecode = output_items.get("bytecode_runtime")
 
-                if "source_map" in output_items:
-                    source_map = json.loads(output_items["source_map"])
-                    pcmap = PCMap.model_validate(source_map["pc_pos_map"])
+                # Trace PCs are relative to the runtime bytecode.
+                source_map = output_items.get("source_map_runtime", output_items.get("source_map"))
+                if source_map:
+                    pcmap = PCMap.model_validate(json.loads(source_map)["pc_pos_map"])
                 else:
                     pcmap = None
 
@@ -235,9 +235,7 @@ class Vyper04Compiler(BaseVyperCompiler):
                         ),
                         "runtimeBytecode": {"bytecode": bytecode} if bytecode else {},
                         "abi": json.loads(output_items["abi"]) if "abi" in output_items else None,
-                        "sourcemap": (
-                            output_items["source_map"] if "source_map" in output_items else None
-                        ),
+                        "sourcemap": source_map,
                         "pcmap": pcmap,
                         "userdoc": (
                             json.loads(output_items["userdoc"])
