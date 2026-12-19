@@ -7,7 +7,7 @@ VYPER_04_OUTPUT_FORMAT = [
     "bytecode",
     "bytecode_runtime",
     "abi",
-    "source_map",
+    "source_map_runtime",
     "userdoc",
     "devdoc",
     "ast",
