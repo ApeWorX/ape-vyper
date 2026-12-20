@@ -70,7 +70,9 @@ class Remapping(PluginConfig):
     @classmethod
     def validate_str(cls, value):
         if isinstance(value, str):
-            parts = value.split("=")
+            parts = value.split("=", 1)
+            if len(parts) != 2:
+                raise ValueError(f"Invalid remapping '{value}': expected 'key=dependency'")
             key = parts[0].strip()
             value = parts[1].strip()
             if "@" in value:
