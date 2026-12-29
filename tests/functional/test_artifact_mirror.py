@@ -1,4 +1,3 @@
-import inspect
 import json
 
 import ape
@@ -80,7 +79,6 @@ def _mirror_get_factory(listings, downloads, requested):
 def reset_vvm_listing_cache(monkeypatch):
     monkeypatch.setattr(vvm_install, "_installable_vyper_versions", {})
     monkeypatch.delenv("VVM_ARTIFACT_BASE_URL", raising=False)
-    monkeypatch.delenv("VVM_BASE_URL", raising=False)
     yield
     vvm_install._installable_vyper_versions = {}
 
@@ -91,9 +89,6 @@ def skip_vyper_validation(monkeypatch):
 
     def _install(*args, **kwargs):
         kwargs["validate"] = False
-        parameters = inspect.signature(real_install).parameters
-        if "artifact_base_url" in kwargs and "artifact_base_url" not in parameters:
-            kwargs["base_url"] = kwargs.pop("artifact_base_url")
         return real_install(*args, **kwargs)
 
     monkeypatch.setattr(vvm, "install_vyper", _install)
@@ -187,9 +182,9 @@ def test_compile_install_passes_configured_artifact_base_url(
     )
     installed: list[Version] = []
 
-    def fake_install(version, show_progress=True, artifact_base_url=None, base_url=None):
+    def fake_install(version, show_progress=True, artifact_base_url=None):
         installed.append(Version(str(version)))
-        assert artifact_base_url == BASE_URL or base_url == BASE_URL
+        assert artifact_base_url == BASE_URL
 
     mocker.patch("ape_vyper._utils.vvm.install_vyper", side_effect=fake_install)
     monkeypatch_installed = [Version("0.3.10")]

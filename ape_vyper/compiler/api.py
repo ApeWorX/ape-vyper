@@ -20,7 +20,6 @@ from packaging.version import Version
 from ape_vyper._utils import (
     FileType,
     VyperVersionSpecifier,
-    adapt_vvm_artifact_kwargs,
     configured_artifact_base_url,
     effective_artifact_base_url,
     exact_pinned_version,
@@ -165,12 +164,7 @@ class VyperCompiler(CompilerAPI):
             auth = b64encode(token.encode()).decode()
             headers = {"Authorization": f"Basic {auth}"}
 
-        list_kwargs: dict = {
-            "headers": headers,
-            **adapt_vvm_artifact_kwargs(
-                vvm.get_installable_vyper_versions, vvm_artifact_base_url_kwargs(config)
-            ),
-        }
+        list_kwargs: dict = {"headers": headers, **vvm_artifact_base_url_kwargs(config)}
         while times_tried < max_retries:
             try:
                 result = vvm.get_installable_vyper_versions(**list_kwargs)

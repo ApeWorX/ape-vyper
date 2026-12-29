@@ -12,7 +12,6 @@ from vvm import (  # type: ignore
 )
 
 from ape_vyper._utils import (
-    adapt_vvm_artifact_kwargs,
     effective_artifact_base_url,
     listing_failure_message,
     vvm_artifact_base_url_kwargs,
@@ -55,9 +54,7 @@ def list_installed(available: bool):
         config = ape.compilers.vyper.get_config()
         try:
             available_versions = get_installable_vyper_versions(
-                **adapt_vvm_artifact_kwargs(
-                    get_installable_vyper_versions, vvm_artifact_base_url_kwargs(config)
-                )
+                **vvm_artifact_base_url_kwargs(config)
             )
         except Exception as err:
             raise click.ClickException(
@@ -106,10 +103,7 @@ def install(versions, vvm_binary_path, hide_progress):
                 version,
                 show_progress=not hide_progress,
                 vvm_binary_path=vvm_binary_path,
-                **adapt_vvm_artifact_kwargs(
-                    install_vyper,
-                    vvm_artifact_base_url_kwargs(ape.compilers.vyper.get_config()),
-                ),
+                **vvm_artifact_base_url_kwargs(ape.compilers.vyper.get_config()),
             )
 
     else:

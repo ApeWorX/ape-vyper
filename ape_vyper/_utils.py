@@ -1,4 +1,3 @@
-import inspect
 import os
 import re
 import subprocess
@@ -97,7 +96,7 @@ def effective_artifact_base_url(config: Any | None = None) -> str | None:
 
 def vvm_artifact_base_url_kwargs(
     config: Any | None = None, artifact_base_url: str | None = None
-) -> dict[str, str]:
+) -> dict[str, Any]:
     """
     Keyword arguments to pass through to vvm install and listing calls.
 
@@ -106,35 +105,6 @@ def vvm_artifact_base_url_kwargs(
     """
     url = normalize_artifact_base_url(artifact_base_url) or configured_artifact_base_url(config)
     return {"artifact_base_url": url} if url else {}
-
-
-def adapt_vvm_artifact_kwargs(fn: Any, kwargs: dict[str, Any]) -> dict[str, Any]:
-    """
-    Pass ``artifact_base_url`` through to vvm.
-
-    The unreleased vvm branch currently used for development still names the
-    argument ``base_url``. Remap only when the installed vvm has not picked up
-    the new name yet.
-    """
-    if "artifact_base_url" not in kwargs:
-        return kwargs
-
-    try:
-        parameters = inspect.signature(fn).parameters
-    except (TypeError, ValueError):
-        return kwargs
-
-    if "artifact_base_url" in parameters or any(
-        parameter.kind == inspect.Parameter.VAR_KEYWORD for parameter in parameters.values()
-    ):
-        return kwargs
-
-    if "base_url" in parameters:
-        adapted = dict(kwargs)
-        adapted["base_url"] = adapted.pop("artifact_base_url")
-        return adapted
-
-    return kwargs
 
 
 def listing_failure_message(err: Exception, artifact_base_url: str | None = None) -> str:
@@ -195,9 +165,7 @@ def install_vyper(version: "Version", artifact_base_url: str | None = None):
     )
     for attempt in range(MAX_INSTALL_RETRIES):
         try:
-            vvm.install_vyper(
-                version, **adapt_vvm_artifact_kwargs(vvm.install_vyper, install_kwargs)
-            )
+            vvm.install_vyper(version, **install_kwargs)
             return  # If installation is successful, exit the loop
         except Exception as err:
             if "API rate limit exceeded" in str(err) and not mirror_url:

@@ -39,7 +39,7 @@ dependencies = [
     "tqdm",  # Use same version as eth-ape
     # TEMPORARY: pin the unreleased vvm mirror-support branch for development and CI.
     # Switch this to a released vvm version that includes `artifact_base_url` before merging.
-    "vvm @ git+https://github.com/fubuloubu/vvm.git@b807ea27f04309dca71cf2902a577a226fc9d27e",
+    "vvm @ git+https://github.com/fubuloubu/vvm.git@08de3096e241af718580d18a1602d68ff2ca104b",
 ]
 
 [project.entry-points."ape_cli_subcommands"]
