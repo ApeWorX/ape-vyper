@@ -38,8 +38,8 @@ class VyperCompileError(VyperCompilerPluginError):
     A compiler-specific error in Vyper.
     """
 
-    def __init__(self, err: VyperError | str):
-        self.base_err: VyperError | None
+    def __init__(self, err: VyperError | VVMVyperError | str):
+        self.base_err: VyperError | VVMVyperError | None
         if isinstance(err, VVMVyperError):
             self.base_err = err
             message = "\n\n".join(

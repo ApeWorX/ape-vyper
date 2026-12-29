@@ -1,3 +1,4 @@
+import inspect
 import os
 import re
 import subprocess
@@ -15,7 +16,7 @@ from ape.utils import get_relative_path
 from eth_utils import is_0x_prefixed
 from ethpm_types import ASTNode, PCMap, SourceMapItem
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
-from packaging.version import Version
+from packaging.version import InvalidVersion, Version
 from semantic_version import NpmSpec  # type: ignore[import-untyped]
 from semantic_version import Version as NpmVersion  # type: ignore[import-untyped]
 from vvm.exceptions import UnknownOption, UnknownValue  # type: ignore
@@ -51,6 +52,7 @@ NON_PAYABLE_STR = f"dev: {RuntimeErrorType.NONPAYABLE_CHECK.value}"
 
 MAX_INSTALL_RETRIES = 5
 INSTALL_RETRY_BACKOFF_FACTOR = 2  # seconds
+VVM_ARTIFACT_BASE_URL_ENV = "VVM_ARTIFACT_BASE_URL"
 
 
 class FileType(str, Enum):
@@ -61,13 +63,144 @@ class FileType(str, Enum):
         return self.value
 
 
-def install_vyper(version: "Version"):
+def normalize_artifact_base_url(url: str | None) -> str | None:
+    if url is None:
+        return None
+
+    stripped = str(url).strip().rstrip("/")
+    return stripped or None
+
+
+def configured_artifact_base_url(config: Any | None = None) -> str | None:
+    """
+    Return the plugin-configured artifact registry URL, if any.
+
+    The ``VVM_ARTIFACT_BASE_URL`` environment variable is left for ``vvm`` to
+    read when this config value is unset, matching vvm's argument-over-environment
+    rule.
+    """
+    if config is None:
+        return None
+
+    return normalize_artifact_base_url(getattr(config, "artifact_base_url", None))
+
+
+def effective_artifact_base_url(config: Any | None = None) -> str | None:
+    """
+    Return the artifact registry URL that vvm will actually use.
+    """
+    if url := configured_artifact_base_url(config):
+        return url
+
+    return normalize_artifact_base_url(os.environ.get(VVM_ARTIFACT_BASE_URL_ENV))
+
+
+def vvm_artifact_base_url_kwargs(
+    config: Any | None = None, artifact_base_url: str | None = None
+) -> dict[str, str]:
+    """
+    Keyword arguments to pass through to vvm install and listing calls.
+
+    When no URL is configured, omit ``artifact_base_url`` so default GitHub
+    behavior and ``VVM_ARTIFACT_BASE_URL`` handling stay inside vvm.
+    """
+    url = normalize_artifact_base_url(artifact_base_url) or configured_artifact_base_url(config)
+    return {"artifact_base_url": url} if url else {}
+
+
+def adapt_vvm_artifact_kwargs(fn: Any, kwargs: dict[str, Any]) -> dict[str, Any]:
+    """
+    Pass ``artifact_base_url`` through to vvm.
+
+    The unreleased vvm branch currently used for development still names the
+    argument ``base_url``. Remap only when the installed vvm has not picked up
+    the new name yet.
+    """
+    if "artifact_base_url" not in kwargs:
+        return kwargs
+
+    try:
+        parameters = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return kwargs
+
+    if "artifact_base_url" in parameters or any(
+        parameter.kind == inspect.Parameter.VAR_KEYWORD for parameter in parameters.values()
+    ):
+        return kwargs
+
+    if "base_url" in parameters:
+        adapted = dict(kwargs)
+        adapted["base_url"] = adapted.pop("artifact_base_url")
+        return adapted
+
+    return kwargs
+
+
+def listing_failure_message(err: Exception, artifact_base_url: str | None = None) -> str:
+    if url := normalize_artifact_base_url(artifact_base_url):
+        return (
+            f"Unable to list installable Vyper versions from artifact registry '{url}'. "
+            "Version discovery is best-effort and requires the mirror to expose a browsable "
+            "HTML directory index of the base URL. "
+            "Pin an exact Vyper version, install the needed compiler first, or enable listing. "
+            f"Reason: {err}"
+        )
+
+    return str(err)
+
+
+def exact_pinned_version(
+    spec: "SpecifierSet | VyperVersionSpecifier | str | None",
+) -> Version | None:
+    """
+    Return a version when ``spec`` pins one exact release, otherwise ``None``.
+    """
+    if spec is None:
+        return None
+
+    if isinstance(spec, SpecifierSet):
+        specifiers = list(spec)
+        if len(specifiers) != 1 or specifiers[0].operator not in ("==", "==="):
+            return None
+
+        try:
+            return Version(specifiers[0].version)
+        except InvalidVersion:
+            return None
+
+    raw = spec.pragma_str if isinstance(spec, VyperVersionSpecifier) else str(spec)
+    raw = raw.strip()
+    if raw.startswith("=="):
+        raw = raw[2:].strip()
+
+    if not raw or any(token in raw for token in ("<", ">", "!", "~", "^", "*", ",", " ")):
+        return None
+
+    try:
+        return Version(raw)
+    except InvalidVersion:
+        return None
+
+
+def install_vyper(version: "Version", artifact_base_url: str | None = None):
+    install_kwargs: dict[str, Any] = {
+        "show_progress": True,
+        **vvm_artifact_base_url_kwargs(artifact_base_url=artifact_base_url),
+    }
+    mirror_url = (
+        effective_artifact_base_url()
+        if not artifact_base_url
+        else normalize_artifact_base_url(artifact_base_url)
+    )
     for attempt in range(MAX_INSTALL_RETRIES):
         try:
-            vvm.install_vyper(version, show_progress=True)
+            vvm.install_vyper(
+                version, **adapt_vvm_artifact_kwargs(vvm.install_vyper, install_kwargs)
+            )
             return  # If installation is successful, exit the loop
         except Exception as err:
-            if "API rate limit exceeded" in str(err):
+            if "API rate limit exceeded" in str(err) and not mirror_url:
                 if attempt < MAX_INSTALL_RETRIES - 1:  # Don't sleep after the last attempt
                     sleep_time = INSTALL_RETRY_BACKOFF_FACTOR * (2**attempt)
                     logger.warning(f"Rate limit exceeded. Retrying in {sleep_time} seconds...")

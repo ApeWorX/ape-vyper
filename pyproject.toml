@@ -37,7 +37,9 @@ dependencies = [
     "ethpm-types",  # Use same version as eth-ape
     "semantic-version>=2.10,<3",
     "tqdm",  # Use same version as eth-ape
-    "vvm>=0.2.0,<0.4",
+    # TEMPORARY: pin the unreleased vvm mirror-support branch for development and CI.
+    # Switch this to a released vvm version that includes `artifact_base_url` before merging.
+    "vvm @ git+https://github.com/fubuloubu/vvm.git@b807ea27f04309dca71cf2902a577a226fc9d27e",
 ]
 
 [project.entry-points."ape_cli_subcommands"]
