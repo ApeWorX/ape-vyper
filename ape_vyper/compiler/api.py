@@ -20,9 +20,14 @@ from packaging.version import Version
 from ape_vyper._utils import (
     FileType,
     VyperVersionSpecifier,
+    configured_artifact_base_url,
+    effective_artifact_base_url,
+    exact_pinned_version,
     get_version_pragma_spec,
     install_vyper,
+    listing_failure_message,
     safe_append,
+    vvm_artifact_base_url_kwargs,
 )
 from ape_vyper.compiler._versions import (
     BaseVyperCompiler,
@@ -99,11 +104,12 @@ class VyperCompiler(CompilerAPI):
 
     def get_versions(self, all_paths: Iterable[Path]) -> set[str]:
         versions = set()
+        config = self.get_config()
         for path in all_paths:
             if version_spec := get_version_pragma_spec(path):
                 try:
                     # Make sure we have the best compiler available to compile this
-                    version_iter = version_spec.filter(self.available_versions)
+                    version_iter = version_spec.filter(self._available_versions(config))
 
                 except VyperInstallError as err:
                     # Possible internet issues. Try to stick to installed versions.
@@ -113,6 +119,12 @@ class VyperCompiler(CompilerAPI):
                         f"Error: {err}"
                     )
                     version_iter = version_spec.filter(self.installed_versions)
+                    matching_versions = sorted(list(version_iter))
+                    if matching_versions:
+                        versions.add(str(matching_versions[0]))
+                    elif exact := exact_pinned_version(version_spec):
+                        versions.add(str(exact))
+                    continue
 
                 matching_versions = sorted(list(version_iter))
                 if matching_versions:
@@ -130,23 +142,38 @@ class VyperCompiler(CompilerAPI):
         version_str = getattr(vyper, "__version__", None)
         return Version(version_str) if version_str else None
 
-    @cached_property
+    @property
     def available_versions(self) -> list[Version]:
+        return self._available_versions()
+
+    def _available_versions(
+        self,
+        config: PluginConfig | None = None,
+        project: ProjectManager | None = None,
+    ) -> list[Version]:
         # NOTE: Package version should already be included in available versions
+        config = config or self.get_config(project)
         max_retries = 10
         buffer = 1
         times_tried = 0
         result = []
+        mirror_url = effective_artifact_base_url(config)
         headers = None
-        if token := os.environ.get(_GithubClient.TOKEN_KEY):
+        # Do not forward a GitHub token to an alternative artifact registry.
+        if not mirror_url and (token := os.environ.get(_GithubClient.TOKEN_KEY)):
             auth = b64encode(token.encode()).decode()
             headers = {"Authorization": f"Basic {auth}"}
 
+        list_kwargs: dict = {"headers": headers, **vvm_artifact_base_url_kwargs(config)}
         while times_tried < max_retries:
             try:
-                result = vvm.get_installable_vyper_versions(headers=headers)
-            except ConnectionError as err:
-                if "API rate limit exceeded" in str(err):
+                result = vvm.get_installable_vyper_versions(**list_kwargs)
+            except Exception as err:
+                if (
+                    not mirror_url
+                    and isinstance(err, ConnectionError)
+                    and "API rate limit exceeded" in str(err)
+                ):
                     if times_tried == max_retries:
                         raise VyperInstallError(str(err)) from err
 
@@ -160,9 +187,10 @@ class VyperCompiler(CompilerAPI):
                     times_tried += 1
                     continue
 
-                else:
-                    # This is a different error.
-                    raise VyperInstallError(str(err)) from err
+                if isinstance(err, ConnectionError) or mirror_url:
+                    raise VyperInstallError(listing_failure_message(err, mirror_url)) from err
+
+                raise
 
             # Succeeded.
             break
@@ -361,13 +389,40 @@ class VyperCompiler(CompilerAPI):
 
             return None
 
+        listing_error: VyperInstallError | None = None
+        try:
+            available = self.available_versions
+        except VyperInstallError as err:
+            available = []
+            listing_error = err
+
         if version_spec is None:
-            if version := first_full_release(self.installed_versions + self.available_versions):
+            candidates = self.installed_versions + available
+            if version := first_full_release(candidates):
                 return version
+
+            if listing_error:
+                raise VyperInstallError(
+                    "No Vyper compiler is installed, and the latest version could not be resolved. "
+                    f"{listing_error}"
+                ) from listing_error
 
             raise VyperInstallError("No available version.")
 
-        return next(version_spec.filter(self.available_versions))
+        if listing_error is None:
+            return next(version_spec.filter(available))
+
+        matching_installed = list(version_spec.filter(self.installed_versions))
+        if matching_installed:
+            return matching_installed[0]
+
+        if exact := exact_pinned_version(version_spec):
+            return exact
+
+        raise VyperInstallError(
+            "Unable to resolve a Vyper version for this source because installable versions "
+            f"could not be listed. {listing_error}"
+        ) from listing_error
 
     def flatten_contract(
         self,
@@ -416,22 +471,39 @@ class VyperCompiler(CompilerAPI):
             else:
                 source_paths_without_pragma.add(path)
 
+        artifact_base_url = configured_artifact_base_url(config)
+
         # Install all requires versions *before* building map
         for pragma_spec, path_set in source_path_by_version_spec.items():
             if list(pragma_spec.filter(self.installed_versions)):
                 # Already met.
                 continue
 
-            versions_can_install = sorted(
-                list(pragma_spec.filter(self.available_versions)), reverse=True
-            )
+            try:
+                available = self._available_versions(config, project=pm)
+            except VyperInstallError as err:
+                if exact := exact_pinned_version(pragma_spec):
+                    logger.warning(
+                        "Unable to list installable Vyper versions. "
+                        f"Attempting to install the pinned version '{exact}'. Error: {err}"
+                    )
+                    install_vyper(exact, artifact_base_url=artifact_base_url)
+                    continue
+
+                raise VyperInstallError(
+                    "Unable to resolve a Vyper compiler version because installable versions "
+                    "could not be listed, no installed compiler satisfies the requirement, "
+                    f"and the version is not an exact pin. {err}"
+                ) from err
+
+            versions_can_install = sorted(list(pragma_spec.filter(available)), reverse=True)
             if versions_can_install:
                 did_install = False
                 for version in versions_can_install:
                     if version == self.package_version:
                         break
                     else:
-                        install_vyper(version)
+                        install_vyper(version, artifact_base_url=artifact_base_url)
                         did_install = True
                         break
 
@@ -453,7 +525,18 @@ class VyperCompiler(CompilerAPI):
         if not self.installed_versions:
             # If we have no installed versions by this point, we need to install one.
             # This happens when there are no pragmas in any sources and no vyper installations.
-            install_vyper(max(self.available_versions))
+            try:
+                available = self._available_versions(config, project=pm)
+            except VyperInstallError as err:
+                raise VyperInstallError(
+                    "No Vyper compiler is installed, and the latest version could not be resolved "
+                    f"because installable versions could not be listed. {err}"
+                ) from err
+
+            if not available:
+                raise VyperInstallError("No available version.")
+
+            install_vyper(max(available), artifact_base_url=artifact_base_url)
 
         # Handle no-pragma sources
         if source_paths_without_pragma:

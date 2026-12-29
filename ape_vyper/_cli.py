@@ -11,6 +11,12 @@ from vvm import (  # type: ignore
     install_vyper,
 )
 
+from ape_vyper._utils import (
+    effective_artifact_base_url,
+    listing_failure_message,
+    vvm_artifact_base_url_kwargs,
+)
+
 
 @click.group
 def cli():
@@ -45,7 +51,17 @@ def list_installed(available: bool):
     """List vyper installed versions"""
 
     if available:
-        if available_versions := get_installable_vyper_versions():
+        config = ape.compilers.vyper.get_config()
+        try:
+            available_versions = get_installable_vyper_versions(
+                **vvm_artifact_base_url_kwargs(config)
+            )
+        except Exception as err:
+            raise click.ClickException(
+                listing_failure_message(err, effective_artifact_base_url(config))
+            ) from err
+
+        if available_versions:
             # First, show the installed.
             _list_installed()
 
@@ -83,7 +99,12 @@ def install(versions, vvm_binary_path, hide_progress):
                 continue
 
             click.echo(f"Installing Vyper '{version}'.")
-            install_vyper(version, show_progress=not hide_progress, vvm_binary_path=vvm_binary_path)
+            install_vyper(
+                version,
+                show_progress=not hide_progress,
+                vvm_binary_path=vvm_binary_path,
+                **vvm_artifact_base_url_kwargs(ape.compilers.vyper.get_config()),
+            )
 
     else:
         click.echo("No version given.", err=True)

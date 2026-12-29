@@ -49,9 +49,39 @@ class VyperConfig(PluginConfig):
 
     output_format: list[str] | None = None
 
+    artifact_base_url: str | None = None
+    """
+    Base URL of an alternative Vyper artifact registry, such as JFrog Artifactory
+    or Sonatype Nexus. When set, compiler binaries are downloaded from this mirror
+    instead of GitHub releases.
+
+    The mirror must host one folder per official Vyper release tag, using the same
+    asset file names as the matching GitHub release. Because those names include a
+    commit hash, each version-tag folder must allow directory listing. Version
+    discovery lists the base URL through the mirror's HTML directory index and is
+    best-effort: if the mirror is not browsable, ``vvm`` raises a descriptive
+    error. Installing a specific version still works when only that version
+    folder can be listed.
+
+    When this setting is omitted, ``vvm`` still honors the
+    ``VVM_ARTIFACT_BASE_URL`` environment variable. This config value takes
+    precedence over the environment variable. Trailing slashes are ignored.
+    """
+
     @field_validator("version", mode="before")
     def validate_version(cls, value):
         return pragma_str_to_specifier_set(value) if isinstance(value, str) else value
+
+    @field_validator("artifact_base_url", mode="before")
+    def validate_artifact_base_url(cls, value):
+        if value is None:
+            return None
+
+        if isinstance(value, str):
+            stripped = value.strip().rstrip("/")
+            return stripped or None
+
+        return value
 
     @field_serializer("version")
     def serialize_version(self, value: SpecifierSet | None, _info) -> str | None:

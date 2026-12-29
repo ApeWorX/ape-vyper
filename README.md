@@ -62,6 +62,43 @@ However, you can also configure the version directly in your `pyproject.toml` fi
 version = "0.3.7"
 ```
 
+### Artifact Registry Mirror
+
+By default, `ape-vyper` asks `vvm` to discover Vyper versions from the GitHub API and download compiler binaries from GitHub releases.
+To use an enterprise mirror instead, such as JFrog Artifactory or Sonatype Nexus, set `artifact_base_url` in the `vyper` config section:
+
+```toml
+[tool.ape.vyper]
+artifact_base_url = "https://artifacts.example/vyper"
+```
+
+The same setting can be given in `ape-config.yaml`:
+
+```yaml
+vyper:
+  artifact_base_url: https://artifacts.example/vyper
+```
+
+When this option is set, the plugin passes it through to every `vvm` install and version-listing call.
+`vvm` then downloads from `<artifact_base_url>/<official version tag>/<same asset file name>` and does not call GitHub.
+
+The mirror must host one folder per official Vyper release tag (`v0.4.0`, `v0.4.0b1`, and so on), using the same asset file names as the matching GitHub release.
+Vyper asset names include a commit hash, so each version-tag folder must allow directory listing.
+Version discovery is best-effort: `vvm` reads the mirror's HTML directory index of the base URL to find installable versions and to resolve a latest release or a ranged pragma such as `^0.3.8`.
+If the mirror is not browsable, listing raises a descriptive error.
+Installing a specific version still works when only that version folder can be listed.
+
+`ape-vyper` tries listing first. Only when listing raises does it fall back where it can:
+
+- Use an already installed compiler that satisfies the pragma or configured version.
+- Install an exact pinned version from the pragma or from `vyper.version`, which only needs that version folder to be listable.
+- Raise a clear error when a ranged pragma or a missing pragma needs version discovery and no installed compiler can be used.
+
+When `artifact_base_url` is omitted, behavior is unchanged and downloads still come from GitHub releases.
+In that case, `vvm` still honors the `VVM_ARTIFACT_BASE_URL` environment variable.
+A configured `artifact_base_url` takes precedence over `VVM_ARTIFACT_BASE_URL`.
+Trailing slashes on the URL are ignored.
+
 ### EVM Versioning
 
 By default, `ape-vyper` will use whatever version of EVM rules are set as default in the compiler version that gets used,
@@ -132,19 +169,19 @@ Ape-Vyper supports Vyper 0.3.10's [new pragma formats](https://github.com/vyperl
 #### Version Pragma
 
 ```python
-#pragma version 0.3.10
+# pragma version 0.3.10
 ```
 
 #### EVM Version Pragma
 
 ```python
-#pragma evm-version paris
+# pragma evm-version paris
 ```
 
 #### Optimization Pragma
 
 ```python
-#pragma optimize codesize
+# pragma optimize codesize
 ```
 
 ### VVM CLI
